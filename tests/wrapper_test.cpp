@@ -1,0 +1,69 @@
+// Checks the JUCE wrapper (parameters, presets, state, processing) without a host or a screen.
+#include <cstdio>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "../Source/PluginProcessor.h"
+
+static int failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf("FAIL: "); std::printf(__VA_ARGS__); std::printf("\n"); } \
+                              else { std::printf("ok:   "); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI init;
+    CalmMasterProcessor p;
+    p.setPlayConfigDetails(2, 2, 48000.0, 512);
+    p.prepareToPlay(48000.0, 512);
+    CHECK(p.getLatencySamples() > 0, "latency reported: %d samples", p.getLatencySamples());
+
+    const char* ids[] = {"lowcut", "mud", "mudhz", "top", "glue", "warmth", "width", "loud", "ceil", "target", "bypass"};
+    for (auto* id : ids) CHECK(p.apvts.getRawParameterValue(id) != nullptr, "parameter '%s' exists", id);
+
+    for (size_t i = 0; i < CalmMasterProcessor::presets().size(); ++i) {
+        p.applyPreset(static_cast<int>(i));
+        const auto& s = CalmMasterProcessor::presets()[i];
+        CHECK(std::fabs(p.apvts.getRawParameterValue("loud")->load() - s.loud) < 0.11f &&
+              std::fabs(p.apvts.getRawParameterValue("glue")->load() - s.glue) < 1.1f &&
+              static_cast<int>(p.apvts.getRawParameterValue("target")->load() + 0.5f) == s.target,
+              "preset '%s' sets the parameters", s.name);
+
+        juce::AudioBuffer<float> buf(2, 512);
+        juce::MidiBuffer midi;
+        float peak = 0.0f; bool bad = false; long long t = 0;
+        for (int b = 0; b < 48000 * 20 / 512; ++b) {
+            for (int k = 0; k < 512; ++k, ++t) {
+                const float v = 0.15f * static_cast<float>(std::sin(2.0 * 3.14159265 * 261.6 * t / 48000.0)
+                              + 0.6 * std::sin(2.0 * 3.14159265 * 392.0 * t / 48000.0));
+                buf.setSample(0, k, v); buf.setSample(1, k, v * 0.9f);
+            }
+            p.processBlock(buf, midi);
+            for (int ch = 0; ch < 2; ++ch) for (int k = 0; k < 512; ++k) {
+                const float v = buf.getSample(ch, k);
+                if (!std::isfinite(v)) bad = true;
+                peak = std::max(peak, std::fabs(v));
+            }
+        }
+        const float ceilLin = juce::Decibels::decibelsToGain(p.apvts.getRawParameterValue("ceil")->load());
+        std::printf("      '%s': peak %.3f, ceiling %.3f, integrated %.1f LUFS\n", s.name, peak, ceilLin, p.chain.meter.getIntegrated());
+        CHECK(!bad && peak <= ceilLin + 1e-4f, "preset '%s' output is clean and under the ceiling", s.name);
+        p.chain.meter.requestReset();
+    }
+
+    p.applyPreset(3);
+    juce::MemoryBlock mb;
+    p.getStateInformation(mb);
+    CalmMasterProcessor q;
+    q.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+    CHECK(q.currentPreset == 3 && std::fabs(q.apvts.getRawParameterValue("warmth")->load() - 45.0f) < 0.6f, "state save and load round trip");
+    if (const char* shot = std::getenv("CM_SCREENSHOT")) {     // optional: draw the editor to a PNG
+        p.applyPreset(1);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+        ed->setVisible(true);
+        juce::MessageManager::getInstance(); juce::Thread::sleep(100);
+        auto img = ed->createComponentSnapshot(ed->getLocalBounds());
+        juce::File f(shot); f.deleteFile();
+        juce::FileOutputStream out(f);
+        juce::PNGImageFormat().writeImageToStream(img, out);
+        std::printf("screenshot written: %d x %d\n", img.getWidth(), img.getHeight());
+    }
+    std::printf("\n%s (%d failures)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED", failures);
+    return failures ? 1 : 0;
+}
