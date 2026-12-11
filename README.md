@@ -1,4 +1,19 @@
-# CalmMaster v0.1
+# CalmMaster v0.1 + CalmTrack v0.1
+
+Two plugins from one project:
+- **CalmTrack** - put one on EACH instrument track. Pick the instrument (Piano / Melody, Arp, Pad, Bass, Strings, Drums), and it sets level, pan, low cut, mud cut, soft top, warmth and a built-in reverb for you. A peak meter tells you how much to raise or lower Level.
+- **CalmMaster** - put one on the MASTER track (details below).
+
+## CalmTrack quick use
+1. Add CalmTrack as the LAST plugin on an instrument track (after Pianoteq or your instrument).
+2. Choose the Instrument. Everything is set; change any slider by hand if you like.
+3. Play the loudest part of the song and read "Loudest peak". Follow the hint (for example "Raise Level by about 3 dB").
+4. Do the same on every track, then use CalmMaster on the Master.
+5. The built-in reverb replaces the reverb send. If you also send the track to an Ableton reverb, use less Space.
+
+---
+
+# CalmMaster
 
 One plugin for mixing and mastering **relaxing music** (calm piano, piano + nature, lofi, sleep/study).
 Put it on the **Master** track (or on a single track). Windows VST3, built by GitHub Actions.
@@ -29,13 +44,13 @@ The plugin reports a small delay (about 3 ms) to the DAW, so Ableton compensates
 1. Make a new repository, e.g. `calmmaster`.
 2. Upload ALL of these (keep the folders): `CMakeLists.txt`, `README.md`, `.gitignore`, folder `Source/`, folder `tests/`, folder `.github/workflows/` with `build.yml`.
 3. Open the **Actions** tab. Wait for the green check (first build takes about 10 minutes because JUCE is downloaded and compiled).
-4. Open the finished run, scroll to **Artifacts**, download `CalmMaster-VST3`, unzip it.
-5. Copy the folder `CalmMaster.vst3` into `C:\Program Files\Common Files\VST3\`.
+4. Open the finished run, scroll to **Artifacts**, download `CalmMaster-and-CalmTrack-VST3`, unzip it.
+5. Copy BOTH folders, `CalmMaster.vst3` and `CalmTrack.vst3`, into `C:\Program Files\Common Files\VST3\`.
 6. Ableton: Preferences > Plug-ins > turn on **Use VST3 Plug-in System Folders**, press **Rescan**. CalmMaster appears under Plug-ins > VST3.
 
 ## Tests (already passing before you got this)
 - `tests/dsp_test.cpp` - filters, LUFS meter (reads -20 LUFS for a -20 dBFS stereo 1 kHz sine, as the standard says), limiter never above the ceiling, compressor, warmth, whole chain, bypass.
-- `tests/wrapper_test.cpp` - parameters, all presets, state save/load (Linux only, needs JUCE; GitHub runs just dsp_test).
+- `tests/wrapper_test.cpp` - parameters, all presets, state save/load (Linux only, needs JUCE; GitHub runs just dsp_test). The tests also cover CalmTrack: reverb level and tail time, level, pan, bypass, all instrument presets..
 
 ## Known limits of v0.1
 - Warmth has no oversampling (keep it moderate, under about 60 %).

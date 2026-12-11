@@ -38,6 +38,11 @@ inline BiquadCoef makeHighPass(double fs, double f, double q) {
     return normalise((1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al);
 }
 
+inline BiquadCoef makeLowPass(double fs, double f, double q) {
+    const double w0 = 2.0 * kPi * f / fs, cw = std::cos(w0), al = std::sin(w0) / (2.0 * q);
+    return normalise((1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + al, -2 * cw, 1 - al);
+}
+
 inline BiquadCoef makePeaking(double fs, double f, double q, double db) {
     const double A = std::pow(10.0, db / 40.0);
     const double w0 = 2.0 * kPi * f / fs, cw = std::cos(w0), al = std::sin(w0) / (2.0 * q);

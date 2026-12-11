@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <random>
 #include "../Source/Dsp.h"
+#include "../Source/TrackDsp.h"
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf("FAIL: "); std::printf(__VA_ARGS__); std::printf("\n"); } \
@@ -154,6 +155,65 @@ int main() {
         const int lat = bp.latency();
         double err = 0; for (int i = lat + 10; i < 4096; ++i) err = std::max(err, static_cast<double>(std::fabs(a[i] - ref[i - lat])));
         CHECK(err < 1e-5, "bypass is a clean delay (max difference %.7f, latency %d)", err, lat);
+    }
+
+
+    // --- CalmTrack: reverb
+    {
+        cm::Reverb rv; rv.prepare(fs); rv.setTail(2.0f);
+        // steady-noise level: wet should be about the same as dry
+        std::mt19937 rng(3); std::normal_distribution<float> nd(0.0f, 0.1f);
+        double sin_ = 0, sout = 0;
+        for (int i = 0; i < static_cast<int>(fs * 20); ++i) {
+            const float x = nd(rng); float wl, wr; rv.process(x, x, wl, wr);
+            if (i > fs * 8) { sin_ += x * x; sout += 0.5 * (wl * wl + wr * wr); }
+        }
+        const double ratioDb = 10.0 * std::log10(sout / sin_);
+        std::printf("      reverb wet level for steady noise: %.2f dB relative to dry\n", ratioDb);
+        CHECK(std::fabs(ratioDb) < 1.5, "reverb wet level is calibrated (%.2f dB)", ratioDb);
+        // decay time from an impulse (backward integration, T20 x 3)
+        for (float rt : {1.0f, 2.0f, 4.0f}) {
+            cm::Reverb r2; r2.prepare(fs); r2.setTail(rt);
+            std::vector<double> e(static_cast<size_t>(fs * 12));
+            for (size_t i = 0; i < e.size(); ++i) { float wl, wr; r2.process(i == 0 ? 1.0f : 0.0f, i == 0 ? 1.0f : 0.0f, wl, wr); e[i] = 0.5 * (wl * wl + wr * wr); }
+            std::vector<double> sch(e.size()); double acc = 0;
+            for (size_t i = e.size(); i-- > 0;) { acc += e[i]; sch[i] = acc; }
+            size_t i5 = 0, i25 = 0;
+            for (size_t i = 0; i < e.size(); ++i) { const double db = 10 * std::log10(sch[i] / sch[0] + 1e-30); if (!i5 && db < -5) i5 = i; if (!i25 && db < -25) { i25 = i; break; } }
+            const double rt60 = (i25 - i5) / fs * 3.0;
+            std::printf("      requested tail %.1f s -> measured %.2f s\n", rt, rt60);
+            CHECK(rt60 > rt * 0.5 && rt60 < rt * 1.6, "reverb tail %.1f s is about right (%.2f s)", rt, rt60);
+        }
+    }
+
+    // --- CalmTrack: channel strip
+    {
+        const int N = 48000;
+        std::vector<float> l(N), r(N);
+        auto fill = [&](float amp) { for (int i = 0; i < N; ++i) l[i] = r[i] = amp * static_cast<float>(std::sin(2 * cm::kPi * 440.0 * i / fs)); };
+        auto rmsTail = [&](const std::vector<float>& v) { double s = 0; for (int i = N / 2; i < N; ++i) s += v[i] * v[i]; return std::sqrt(s / (N / 2)); };
+        cm::TrackChain t; t.prepare(fs);
+        cm::TrackParams p; p.levelDb = 6.0f; t.setParams(p);
+        fill(0.1f); t.process(l.data(), r.data(), N);
+        CHECK(std::fabs(20 * std::log10(rmsTail(l) / (0.1 / std::sqrt(2.0))) - 6.0) < 0.2, "Level +6 dB raises the track by 6 dB");
+        p = cm::TrackParams(); p.pan = 1.0f; t.prepare(fs); t.setParams(p);
+        fill(0.1f); t.process(l.data(), r.data(), N);
+        CHECK(rmsTail(l) < 0.002 && rmsTail(r) > 0.06, "pan hard right silences the left side");
+        p = cm::TrackParams(); p.pan = 0.0f; t.prepare(fs); t.setParams(p);
+        fill(0.1f); t.process(l.data(), r.data(), N);
+        CHECK(std::fabs(20 * std::log10(rmsTail(l) / (0.1 / std::sqrt(2.0)))) < 0.05, "centre pan and default settings leave the sound unchanged");
+        p = cm::TrackParams(); p.space = 0.5f; p.tailSec = 2.0f; t.prepare(fs); t.setParams(p);
+        std::vector<float> l2(N * 4, 0.0f), r2(N * 4, 0.0f);
+        for (int i = 0; i < N / 4; ++i) l2[i] = r2[i] = 0.3f * static_cast<float>(std::sin(2 * cm::kPi * 330.0 * i / fs));   // short note, then silence
+        t.process(l2.data(), r2.data(), N * 4);
+        double tail = 0; for (int i = N; i < N * 2; ++i) tail += l2[i] * l2[i];
+        CHECK(tail > 1e-6, "reverb keeps ringing after the note stops");
+        bool bad = false; for (float v : l2) if (!std::isfinite(v)) bad = true;
+        CHECK(!bad, "no NaN in the track chain");
+        p = cm::TrackParams(); p.bypass = true; p.levelDb = 12.0f; p.space = 1.0f; t.prepare(fs); t.setParams(p);
+        fill(0.1f); std::vector<float> ref = l; t.process(l.data(), r.data(), N);
+        double err = 0; for (int i = 0; i < N; ++i) err = std::max(err, static_cast<double>(std::fabs(l[i] - ref[i])));
+        CHECK(err == 0.0, "bypass leaves the audio untouched");
     }
 
     std::printf("\n%s (%d failures)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED", failures);

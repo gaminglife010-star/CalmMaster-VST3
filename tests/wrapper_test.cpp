@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/TrackProcessor.h"
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf("FAIL: "); std::printf(__VA_ARGS__); std::printf("\n"); } \
@@ -53,6 +54,48 @@ int main() {
     CalmMasterProcessor q;
     q.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
     CHECK(q.currentPreset == 3 && std::fabs(q.apvts.getRawParameterValue("warmth")->load() - 45.0f) < 0.6f, "state save and load round trip");
+
+    // ---- CalmTrack
+    {
+        CalmTrackProcessor t;
+        t.setPlayConfigDetails(2, 2, 48000.0, 512);
+        t.prepareToPlay(48000.0, 512);
+        const char* tids[] = {"level", "pan", "lowcut", "mud", "mudhz", "top", "warmth", "space", "tail", "bypass"};
+        for (auto* id : tids) CHECK(t.apvts.getRawParameterValue(id) != nullptr, "CalmTrack parameter '%s' exists", id);
+        for (size_t i = 0; i < CalmTrackProcessor::roles().size(); ++i) {
+            t.applyRole(static_cast<int>(i));
+            const auto& r = CalmTrackProcessor::roles()[i];
+            CHECK(std::fabs(t.apvts.getRawParameterValue("space")->load() - r.space) < 1.1f &&
+                  std::fabs(t.apvts.getRawParameterValue("level")->load() - r.level) < 0.11f, "role '%s' sets the parameters", r.name);
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::MidiBuffer midi;
+            bool bad = false; long long k0 = 0;
+            for (int b = 0; b < 48000 * 6 / 512; ++b) {
+                for (int k = 0; k < 512; ++k, ++k0) {
+                    const float v = (k0 < 48000) ? 0.2f * static_cast<float>(std::sin(2.0 * 3.14159265 * 330.0 * k0 / 48000.0)) : 0.0f;
+                    buf.setSample(0, k, v); buf.setSample(1, k, v);
+                }
+                t.processBlock(buf, midi);
+                for (int ch = 0; ch < 2; ++ch) for (int k = 0; k < 512; ++k) if (!std::isfinite(buf.getSample(ch, k))) bad = true;
+            }
+            std::printf("      '%s': loudest peak %.1f dB\n", r.name, t.peakDb.load());
+            CHECK(!bad && t.peakDb.load() < 0.0f, "role '%s' processes cleanly", r.name);
+        }
+        t.applyRole(3);
+        juce::MemoryBlock mb; t.getStateInformation(mb);
+        CalmTrackProcessor u; u.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+        CHECK(u.currentRole == 3, "CalmTrack state save and load round trip");
+        if (const char* shot = std::getenv("CM_SCREENSHOT")) {
+            t.applyRole(2);
+            std::unique_ptr<juce::AudioProcessorEditor> ed(t.createEditor());
+            ed->setVisible(true);
+            juce::Thread::sleep(100);
+            auto img = ed->createComponentSnapshot(ed->getLocalBounds());
+            juce::File f(juce::String(shot).replace(".png", "_track.png")); f.deleteFile();
+            juce::FileOutputStream out(f);
+            juce::PNGImageFormat().writeImageToStream(img, out);
+        }
+    }
     if (const char* shot = std::getenv("CM_SCREENSHOT")) {     // optional: draw the editor to a PNG
         p.applyPreset(1);
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());

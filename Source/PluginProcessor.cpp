@@ -121,4 +121,6 @@ void CalmMasterProcessor::setStateInformation(const void* data, int sizeInBytes)
 
 juce::AudioProcessorEditor* CalmMasterProcessor::createEditor() { return new CalmMasterEditor(*this); }
 
+#ifndef CM_NO_FACTORY
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CalmMasterProcessor(); }
+#endif

@@ -50,9 +50,41 @@ target_link_libraries(CalmMaster
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
+# ---- second plugin: CalmTrack (one instrument at a time)
+juce_add_plugin(CalmTrack
+    COMPANY_NAME "CalmComposer"
+    PLUGIN_MANUFACTURER_CODE Clmc
+    PLUGIN_CODE Clmt
+    FORMATS VST3
+    PRODUCT_NAME "CalmTrack"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Fx)
+
+target_sources(CalmTrack PRIVATE
+    Source/TrackProcessor.cpp
+    Source/TrackEditor.cpp)
+
+target_compile_definitions(CalmTrack PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_link_libraries(CalmTrack
+    PRIVATE
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
 if(CALMMASTER_TESTS)
     juce_add_console_app(wrapper_test PRODUCT_NAME "wrapper_test")
-    target_sources(wrapper_test PRIVATE tests/wrapper_test.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-    target_compile_definitions(wrapper_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_sources(wrapper_test PRIVATE tests/wrapper_test.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+        Source/TrackProcessor.cpp Source/TrackEditor.cpp)
+    target_compile_definitions(wrapper_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 CM_NO_FACTORY=1)
     target_link_libraries(wrapper_test PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
