@@ -1,4 +1,4 @@
-name: Build CalmMaster (Windows VST3)
+name: Build CalmMaster + CalmTrack (Windows VST3)
 
 on:
   push:
@@ -18,17 +18,20 @@ jobs:
           cmake --build build --config Release --target dsp_test
           build/Release/dsp_test.exe
 
-      - name: Build the plugin
-        run: cmake --build build --config Release --target CalmMaster_VST3
+      - name: Build the plugins
+        run: |
+          cmake --build build --config Release --target CalmMaster_VST3
+          cmake --build build --config Release --target CalmTrack_VST3
 
       - name: Collect the plugin
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item -Recurse "build/CalmMaster_artefacts/Release/VST3/CalmMaster.vst3" "dist/CalmMaster.vst3"
+          Copy-Item -Recurse "build/CalmTrack_artefacts/Release/VST3/CalmTrack.vst3" "dist/CalmTrack.vst3"
           Get-ChildItem -Recurse dist | Select-Object -First 20 FullName
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CalmMaster-VST3
+          name: CalmMaster-and-CalmTrack-VST3
           path: dist
