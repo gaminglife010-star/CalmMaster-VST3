@@ -1,4 +1,4 @@
-# CalmMaster v0.1 + CalmTrack v0.1
+# CalmMaster v0.2 + CalmTrack v0.1
 
 Two plugins from one project:
 - **CalmTrack** - put one on EACH instrument track. Pick the instrument (Piano / Melody, Arp, Pad, Bass, Strings, Drums), and it sets level, pan, low cut, mud cut, soft top, warmth and a built-in reverb for you. A peak meter tells you how much to raise or lower Level.
@@ -14,6 +14,16 @@ Two plugins from one project:
 ---
 
 # CalmMaster
+
+## New in v0.2: Reference check (right side of the CalmMaster window)
+1. Press **Load reference...** and pick a professional relaxing track you like (WAV, MP3, FLAC). It is only measured; nothing is copied or saved from it except a few numbers.
+2. Play your whole song once. The plugin measures what leaves it: loudness, peak, how much the loudness moves, stereo width and the tone balance in 8 bands.
+3. The chart shows your song (blue) against the reference (orange). Bars above the line mean more energy than the song's own average, below the line less.
+4. The advice box says in plain words what differs (bass, boxy low-mids, harsh highs, width, dynamics, loudness) and which slider it would change.
+5. **Apply suggestions** moves Low cut, Mud cut, Soft top, Width and Glue for you. Loudness only moves if you tick **Also match loudness** (leave it off if you want soft music at a lower level).
+6. **Reset meter** clears the song measurement, so you can play it again after changing things.
+The reference is remembered inside your Ableton project.
+Limits: the tone comparison depends on the instrument and mix style, so use the advice as a hint and trust your ears.
 
 One plugin for mixing and mastering **relaxing music** (calm piano, piano + nature, lofi, sleep/study).
 Put it on the **Master** track (or on a single track). Windows VST3, built by GitHub Actions.
@@ -49,11 +59,11 @@ The plugin reports a small delay (about 3 ms) to the DAW, so Ableton compensates
 6. Ableton: Preferences > Plug-ins > turn on **Use VST3 Plug-in System Folders**, press **Rescan**. CalmMaster appears under Plug-ins > VST3.
 
 ## Tests (already passing before you got this)
-- `tests/dsp_test.cpp` - filters, LUFS meter (reads -20 LUFS for a -20 dBFS stereo 1 kHz sine, as the standard says), limiter never above the ceiling, compressor, warmth, whole chain, bypass.
+- `tests/dsp_test.cpp` - (v0.2) band analysis, width, dynamics and the advice rules; also: filters, LUFS meter (reads -20 LUFS for a -20 dBFS stereo 1 kHz sine, as the standard says), limiter never above the ceiling, compressor, warmth, whole chain, bypass.
 - `tests/wrapper_test.cpp` - parameters, all presets, state save/load (Linux only, needs JUCE; GitHub runs just dsp_test). The tests also cover CalmTrack: reverb level and tail time, level, pan, bypass, all instrument presets..
 
 ## Known limits of v0.1
 - Warmth has no oversampling (keep it moderate, under about 60 %).
 - Plain sliders, no graphs yet.
 - The loudness meter is software-checked against the standard, but still do one check with Youlean before releasing.
-- No reverb yet (planned for v0.2, with Space and Softness macro knobs).
+- No reverb in CalmMaster (CalmTrack has one).

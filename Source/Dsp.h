@@ -115,6 +115,26 @@ public:
     float getShortTerm() const { return shortTerm.load(); }
     float getIntegrated() const { return integrated.load(); }
 
+    // how much the loudness moves: 95th minus 10th percentile of the gated 400 ms blocks (LU). Call from the thread that calls process().
+    float spread() const {
+        double zs = 0.0; long long n = 0;
+        for (int i = 0; i < kBins; ++i) { zs += binZ[i]; n += binCount[i]; }
+        if (n < 10) return 0.0f;
+        const double gate = zToLufs(zs / n) - 20.0;
+        long long total = 0;
+        for (int i = 0; i < kBins; ++i) if ((i / 10.0 - 70.0) >= gate) total += binCount[i];
+        if (total < 10) return 0.0f;
+        const long long t10 = static_cast<long long>(total * 0.10), t95 = static_cast<long long>(total * 0.95);
+        long long run = 0; int b10 = 0, b95 = 0; bool got10 = false;
+        for (int i = 0; i < kBins; ++i) {
+            if ((i / 10.0 - 70.0) < gate) continue;
+            run += binCount[i];
+            if (!got10 && run >= t10) { b10 = i; got10 = true; }
+            if (run >= t95) { b95 = i; break; }
+        }
+        return static_cast<float>((b95 - b10) * 0.1);
+    }
+
 private:
     static constexpr int kBins = 1000;   // 0.1 LU steps from -70 to +30 LUFS
     static double zToLufs(double z) { return z > 1.0e-12 ? -0.691 + 10.0 * std::log10(z) : -120.0; }

@@ -4,6 +4,7 @@
 #include <random>
 #include "../Source/Dsp.h"
 #include "../Source/TrackDsp.h"
+#include "../Source/RefDsp.h"
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf("FAIL: "); std::printf(__VA_ARGS__); std::printf("\n"); } \
@@ -214,6 +215,63 @@ int main() {
         fill(0.1f); std::vector<float> ref = l; t.process(l.data(), r.data(), N);
         double err = 0; for (int i = 0; i < N; ++i) err = std::max(err, static_cast<double>(std::fabs(l[i] - ref[i])));
         CHECK(err == 0.0, "bypass leaves the audio untouched");
+    }
+
+    // --- v0.2: analysis and advice
+    {
+        auto analyse = [&](auto&& gen, double seconds) {
+            cm::Analyzer a; a.prepare(fs);
+            for (int i = 0; i < static_cast<int>(fs * seconds); ++i) { float l, r; gen(i, l, r); a.process(l, r); }
+            return a.result();
+        };
+        // 1 kHz sine lands in the 0.7-1.4k band
+        auto r1 = analyse([&](int i, float& l, float& r) { l = r = 0.2f * static_cast<float>(std::sin(2 * cm::kPi * 1000.0 * i / fs)); }, 8);
+        int best = 0; for (int b = 1; b < cm::kBands; ++b) if (r1.rel[b] > r1.rel[best]) best = b;
+        CHECK(r1.valid && best == 4, "1 kHz sine is found in band '%s'", cm::bandName(best));
+        // 200 Hz + 4 kHz at equal level: two bands about equal and far above the rest
+        auto r2 = analyse([&](int i, float& l, float& r) { l = r = 0.1f * static_cast<float>(std::sin(2 * cm::kPi * 200.0 * i / fs) + std::sin(2 * cm::kPi * 4000.0 * i / fs)); }, 8);
+        CHECK(std::fabs(r2.rel[2] - r2.rel[6]) < 2.0f && r2.rel[2] > r2.rel[4] + 10.0f, "200 Hz and 4 kHz show up equally (%.1f / %.1f dB)", r2.rel[2], r2.rel[6]);
+        // width: mono has no side, opposite channels are all side
+        auto rm = analyse([&](int i, float& l, float& r) { l = r = 0.2f * static_cast<float>(std::sin(2 * cm::kPi * 500.0 * i / fs)); }, 5);
+        auto rw = analyse([&](int i, float& l, float& r) { l = 0.2f * static_cast<float>(std::sin(2 * cm::kPi * 500.0 * i / fs)); r = -l; }, 5);
+        CHECK(rm.widthDb <= -40.0f && rw.widthDb > 40.0f, "width: mono %.0f dB, opposite channels %.0f dB", rm.widthDb, rw.widthDb);
+        // silence is skipped
+        auto rs = analyse([&](int i, float& l, float& r) { l = r = (i < fs * 4) ? 0.2f * static_cast<float>(std::sin(2 * cm::kPi * 500.0 * i / fs)) : 0.0f; }, 10);
+        CHECK(rs.seconds > 3.5f && rs.seconds < 4.5f, "silence is not counted (%.1f s of music)", rs.seconds);
+        // dynamics: steady vs swelling
+        auto rsteady = analyse([&](int i, float& l, float& r) { l = r = 0.2f * static_cast<float>(std::sin(2 * cm::kPi * 500.0 * i / fs)); }, 20);
+        auto rswell = analyse([&](int i, float& l, float& r) { const double e = 0.55 + 0.45 * std::sin(2 * cm::kPi * 0.05 * i / fs); l = r = 0.3f * static_cast<float>(e * std::sin(2 * cm::kPi * 500.0 * i / fs)); }, 20);
+        std::printf("      loudness movement: steady %.1f LU, swelling %.1f LU\n", rsteady.spread, rswell.spread);
+        CHECK(rsteady.spread < 1.0f && rswell.spread > 4.0f, "dynamics: steady vs swelling are told apart");
+        // advice: same noise, but the 'song' is brighter / boxier / wider
+        std::mt19937 rng(11); std::normal_distribution<float> nd(0.0f, 0.1f);
+        std::vector<float> noise(static_cast<size_t>(fs * 12));
+        for (auto& v : noise) v = nd(rng);
+        auto runWith = [&](const cm::BiquadCoef& c1, const cm::BiquadCoef& c2, float sideAmt) {
+            cm::Biquad f1, f2; f1.c = c1; f2.c = c2;
+            cm::Analyzer a; a.prepare(fs);
+            for (size_t i = 0; i < noise.size(); ++i) { const float y = f2.process(f1.process(noise[i])); a.process(y * (1.0f + sideAmt), y * (1.0f - sideAmt)); }
+            return a.result();
+        };
+        const cm::BiquadCoef flat; // identity
+        auto ref = runWith(flat, flat, 0.0f);
+        auto bright = runWith(cm::makeHighShelf(fs, 4000, 0.7071, 6.0), flat, 0.0f);
+        cm::Current cur; cur.topDb = 0.0f; cur.mudDb = 0.0f; cur.lowCut = 20.0f; cur.width = 100.0f;
+        auto sg = cm::suggest(bright, ref, cur);
+        CHECK(sg.ready && sg.topDb < -1.5f, "brighter song: advice lowers Soft top to %.1f dB", sg.topDb);
+        auto boxy = runWith(cm::makePeaking(fs, 350, 0.8, 7.0), flat, 0.0f);
+        sg = cm::suggest(boxy, ref, cur);
+        CHECK(sg.ready && sg.mudDb < -1.0f, "boxy song: advice deepens Mud cut to %.1f dB", sg.mudDb);
+        auto dark = runWith(cm::makeHighShelf(fs, 4000, 0.7071, -6.0), flat, 0.0f);
+        sg = cm::suggest(dark, ref, cur);
+        CHECK(sg.ready && sg.topDb > 1.0f, "darker song: advice raises Soft top to %.1f dB", sg.topDb);
+        auto wide = runWith(flat, flat, 0.6f);
+        sg = cm::suggest(wide, ref, cur);
+        CHECK(sg.ready && sg.width < 90.0f && sg.width >= 50.0f, "wider song: advice lowers Width to %.0f %%", sg.width);
+        sg = cm::suggest(ref, ref, cur);
+        CHECK(sg.ready && !sg.tone && sg.notes.size() >= 1, "identical song: advice says the tone is close");
+        sg = cm::suggest(ref, cm::Result(), cur);
+        CHECK(!sg.ready, "no reference: no advice");
     }
 
     std::printf("\n%s (%d failures)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED", failures);

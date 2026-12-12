@@ -55,6 +55,60 @@ int main() {
     q.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
     CHECK(q.currentPreset == 3 && std::fabs(q.apvts.getRawParameterValue("warmth")->load() - 45.0f) < 0.6f, "state save and load round trip");
 
+
+    // ---- v0.2: reference check (write a WAV, load it, measure the song, get advice, apply it)
+    {
+        const double fs = 44100.0;
+        juce::File wav = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("cm_ref_test.wav");
+        wav.deleteFile();
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::FileOutputStream> os(wav.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.get(), fs, 2, 16, {}, 0));
+            os.release();
+            juce::AudioBuffer<float> b(2, static_cast<int>(fs * 12));
+            juce::Random rnd(5); float lp = 0.0f;
+            for (int i = 0; i < b.getNumSamples(); ++i) {
+                lp += 0.15f * (rnd.nextFloat() * 2.0f - 1.0f - lp) ;        // dark, soft noise-like "music"
+                const float v = 0.5f * lp;
+                b.setSample(0, i, v); b.setSample(1, i, v * 0.9f);
+            }
+            w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+        }
+        CalmMasterProcessor p;
+        p.setPlayConfigDetails(2, 2, 48000.0, 512);
+        p.prepareToPlay(48000.0, 512);
+        p.applyPreset(0);
+        p.loadReference(wav);
+        for (int i = 0; i < 200 && p.refState.load() == CalmMasterProcessor::RefBusy; ++i) juce::Thread::sleep(50);
+        CHECK(p.refState.load() == CalmMasterProcessor::RefReady, "reference file was analysed");
+        const auto ref = p.getReference();
+        CHECK(ref.valid && ref.seconds > 10.0f && ref.lufs < -5.0f, "reference result: %.1f s, %.1f LUFS", ref.seconds, ref.lufs);
+        CHECK(ref.rel[4] > ref.rel[7] + 3.0f, "the dark reference is much weaker at the top than around 1 kHz (%.1f vs %.1f dB)", ref.rel[4], ref.rel[7]);
+
+        // play a much brighter "song" through the plugin
+        juce::AudioBuffer<float> buf(2, 512); juce::MidiBuffer midi; juce::Random rnd(9);
+        for (int bk = 0; bk < 48000 * 14 / 512; ++bk) {
+            for (int k = 0; k < 512; ++k) { const float v = 0.15f * (rnd.nextFloat() * 2.0f - 1.0f); buf.setSample(0, k, v); buf.setSample(1, k, v); }
+            p.processBlock(buf, midi);
+        }
+        juce::Thread::sleep(20);
+        const auto song = p.songResult.load();
+        CHECK(song.valid && song.seconds > 10.0f, "song was measured while playing (%.1f s, %.1f LUFS)", song.seconds, song.lufs);
+        const auto sg = cm::suggest(song, ref, p.currentValues());
+        for (const auto& n : sg.notes) std::printf("      advice: %s\n", n.c_str());
+        CHECK(sg.ready && sg.tone && sg.topDb < p.currentValues().topDb, "advice lowers Soft top for a brighter song (%.1f dB)", sg.topDb);
+        const float before = p.apvts.getRawParameterValue("top")->load();
+        p.applySuggestion(sg, false);
+        CHECK(p.apvts.getRawParameterValue("top")->load() < before - 0.5f, "Apply suggestions moves Soft top (%.1f -> %.1f)", before, p.apvts.getRawParameterValue("top")->load());
+        juce::MemoryBlock mb; p.getStateInformation(mb);
+        CalmMasterProcessor q; q.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+        CHECK(q.getReference().valid && std::fabs(q.getReference().lufs - ref.lufs) < 0.01f && q.getReferenceName() == "cm_ref_test.wav", "reference is remembered in the saved state");
+        p.clearReference();
+        CHECK(!p.getReference().valid && p.refState.load() == CalmMasterProcessor::RefNone, "Clear removes the reference");
+        wav.deleteFile();
+    }
+
     // ---- CalmTrack
     {
         CalmTrackProcessor t;

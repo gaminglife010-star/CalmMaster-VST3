@@ -40,6 +40,7 @@ target_sources(CalmMaster PRIVATE
 target_compile_definitions(CalmMaster PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(CalmMaster
@@ -85,6 +86,6 @@ if(CALMMASTER_TESTS)
     juce_add_console_app(wrapper_test PRODUCT_NAME "wrapper_test")
     target_sources(wrapper_test PRIVATE tests/wrapper_test.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
         Source/TrackProcessor.cpp Source/TrackEditor.cpp)
-    target_compile_definitions(wrapper_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 CM_NO_FACTORY=1)
+    target_compile_definitions(wrapper_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 CM_NO_FACTORY=1)
     target_link_libraries(wrapper_test PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
